@@ -1,0 +1,326 @@
+---
+title: "RFM_MODEL_2_V2"
+output: html_document
+date: "2024-04-04"
+---
+---
+title: "R Notebook"
+output: html_notebook
+editor_options: 
+  chunk_output_type: inline
+---
+
+```{r}
+# Install release version from CRAN
+library(lubridate)
+library(psych)
+library(dplyr)
+library(MMWRweek)
+library(stringr)
+
+# load the transaction data
+demographics = read.csv("../data/hh_demographic.csv", header=T)
+trans_data <- read.csv(file="../Data/new_transaction.csv")
+head(trans_data)
+nrow(trans_data)
+# There are ~500K records that the model is analyzing
+```
+
+
+```{r}
+#The trasaction data does not have date which is essential for RFM modeling
+#below code is for data generation for the year 2020
+
+library(date)
+max((trans_data[trans_data$WEEK_NO == 1,])$DAY)
+dates_seq <- seq(as.Date("2020/1/1"),as.Date("2020/12/31"), by="day")
+length(dates_seq)
+DAY <- seq(from=1, to=366)
+
+dates_df <- data.frame(DAY, dates_seq)
+nrow(dates_df)
+
+# new data frame with transaction data merged with dates
+new_df <- merge(x=trans_data, y=dates_df, by="DAY")
+head(new_df)
+nrow(new_df)
+# Post merge check, record count is maintained
+
+
+# Calculate Recency, Frequency and Monteray values
+
+analysis_date <- lubridate::as_date("2020-08-12")
+rfm_df <- mutate(new_df[,c("household_key","SALES_VALUE","dates_seq")])
+
+rfm_df <- rfm_df %>%
+  group_by(household_key) %>%
+  summarise(lastInvoicedate = max(dates_seq, na.rm=TRUE),Totalsales=sum(SALES_VALUE), freq=n_distinct(dates_seq))
+
+
+head(rfm_df)
+
+rfm_df <- rfm_df %>%
+  mutate(rec=as.numeric(analysis_date-as.Date(lastInvoicedate)))
+
+#Label records as Churned who have not shopped in last 3 months / 90 days
+rfm_df <- rfm_df %>%
+  mutate(churned=ifelse(rec>90,1,0))
+
+
+
+# Visulation of RFM
+
+library(ggplot2)
+
+# spread Of Recency
+min(rfm_df$rec)
+max(rfm_df$rec)
+# spread Of Frequency
+min(rfm_df$freq)
+max(rfm_df$freq)
+# Spead for Monetary
+min(rfm_df$Totalsales)
+max(rfm_df$Totalsales)
+
+
+head(rfm_df)
+
+#Histgrams
+hist(rfm_df$rec,
+main="Recency of purcase",
+xlab="Purchase recency in days",
+col="blue"
+)
+
+hist(rfm_df$freq,
+main="Frequency of purcase",
+xlab="Purchase Frequency",
+col="green"
+)
+
+hist(rfm_df$Totalsales,
+main="Total Spend by customers",
+xlab="Spend in dollars by each customer",
+col="yellow"
+)
+
+
+
+mytable <- table(rfm_df$churned)
+mytable
+#Churn distribution within data
+churn <- paste(names(mytable), "\n", mytable, sep="")
+pie(mytable, labels=churn)
+
+```
+
+
+Add a new chunk by clicking the *Insert Chunk* button on the toolbar or by pressing *Ctrl+Alt+I*.
+```{r}
+#Creating Rcency, Frequency and Monetary bins
+rfm_df <- rfm_df %>% mutate(Recency_bin = ntile(rfm_df$rec, n=3)) %>%
+   mutate(Frequency_bin = ntile(rfm_df$freq, n=3)) %>%
+   mutate(Monetary_bin = ntile(rfm_df$Totalsales, n=3))
+
+
+
+ggplot(rfm_df, aes(x = Frequency_bin, y = Recency_bin, fill =Monetary_bin)) +
+  geom_tile() +
+  labs(title = "Correlation Heatmap",
+       x = "Purchase Freq",
+       y = "Recency of Purchase")
+
+head(rfm_df)
+
+
+```
+
+
+### Logistic regression model 
+
+```{r}
+# merge rfm_df with demographic data of household merge by household key
+merged_df <- merge(rfm_df, demographics, by = "household_key", all.x = TRUE)
+head(merged_df %>% filter(!is.na(AGE_DESC)))
+
+
+# Select relevant columns for modeling
+model_data <- merged_df %>%
+  select(churned, Recency_bin, Frequency_bin, Monetary_bin, AGE_DESC, MARITAL_STATUS_CODE, INCOME_DESC, HOMEOWNER_DESC, HH_COMP_DESC, HOUSEHOLD_SIZE_DESC, KID_CATEGORY_DESC)
+
+# Convert categorical variables to factors
+model_data <- model_data %>%
+  mutate_if(is.character, as.factor)
+
+# Split the data into training and testing sets
+set.seed(123) # For reproducibility
+train_index <- sample(1:nrow(model_data), 0.7 * nrow(model_data))
+train_data <- model_data[train_index, ]
+test_data <- model_data[-train_index, ]
+
+# Train the logistic regression model
+log_model <- glm(churned ~ ., data = train_data, family = binomial)
+
+```
+
+### Prediction & Residual Analysis
+```{r}
+# Predicting probabilities for the test data
+test_data$predicted_prob <- predict(log_model, newdata = test_data, type = "response")
+
+# Extracting actual response values for the test data
+actual_response <- test_data$churned
+
+# Calculating residuals for the test data
+test_data$residuals <- actual_response - test_data$predicted_prob
+
+# Residual analysis plots for the test data
+par(mfrow = c(2, 2)) 
+
+
+# Plotting residuals vs. fitted values for the test data
+plot(test_data$predicted_prob, test_data$residuals,
+     xlab = "Fitted Values", ylab = "Residuals",
+     main = "Residuals vs. Fitted Values (Test Data)")
+
+# Adding a horizontal line at y = 0 for reference
+abline(h = 0, col = "red")
+
+# Q-Q plot of residuals for the test data
+qqnorm(test_data$residuals, main = "Q-Q Plot of Residuals (Test Data)")
+qqline(test_data$residuals)
+
+
+```
+
+Residuals vs. Fitted values plot: No discernible patterns or trends are observed in the residuals as the fitted values change, indicating homoscedasticity and supporting the assumption of constant variance.
+
+Q-Q plot of residuals: While the points generally align with the horizontal reference line, indicating approximate adherence to normality, there are noticeable deviations at the tails, suggesting potential heavy-tailed distribution of residuals and heightened uncertainty in extreme values.
+
+
+### Logistic regression model: variable selection
+```{r}
+
+# Remove rows with missing values
+train_data <- na.omit(train_data)
+
+# Fit the logistic regression model
+log_model <- glm(churned ~ ., data = train_data, family = binomial)
+
+# Perform stepwise variable selection (forward + backward)
+stepwise_model <- step(log_model, direction = "both")
+
+# Print the summary of the final model after variable selection
+print(summary(stepwise_model))
+
+# Extract the names of selected variables from the model
+selected_variables <- names(stepwise_model$coefficients)
+
+# Print the selected variables
+print("Selected Variables:")
+print(selected_variables)
+
+
+
+```
+
+
+### Random Forest model
+
+```{r}
+library(randomForest)
+
+# Convert categorical variables to factors
+model_data <- merged_df %>%
+  select(churned, Recency_bin, Frequency_bin, Monetary_bin, AGE_DESC, MARITAL_STATUS_CODE, INCOME_DESC, HOMEOWNER_DESC, HH_COMP_DESC, HOUSEHOLD_SIZE_DESC, KID_CATEGORY_DESC) %>%
+  mutate_if(is.character, as.factor)
+
+# Remove rows with missing values
+model_data <- na.omit(model_data)
+
+# Split the data into training and testing sets
+set.seed(123) # For reproducibility
+train_index <- sample(1:nrow(model_data), 0.7 * nrow(model_data))
+train_data <- model_data[train_index, ]
+test_data <- model_data[-train_index, ]
+
+# Train the Random Forest model
+rf_model <- randomForest(churned ~ ., data = train_data)
+
+
+
+```
+
+
+### Random forest model: Variable selection 
+```{r}
+# Extract variable importance measures
+var_importance <- importance(rf_model)
+
+# Sort variables by importance
+sorted_var_importance <- var_importance[order(var_importance, decreasing = TRUE), ]
+
+# Print variable importance
+print("Variable Importance:")
+print(sorted_var_importance)
+
+# Select top N variables based on importance scores
+N <- 5  # Set the number of top variables you want to select
+top_n_variables <- names(sorted_var_importance)[1:N]
+
+# Print top N variables
+print("Top N Variables:")
+print(top_n_variables)
+
+```
+
+### Calculate Accuracy
+#### Stepwise accuracy
+```{r}
+# Evaluate the model on the test data
+predictions_st <- predict(log_model, newdata = test_data, type = "response")
+predicted_classes_st <- ifelse(predictions_st > 0.5, 1, 0)
+
+# Confusion matrix
+conf_matrix_st <- table(test_data$churned, predicted_classes_st)
+
+# Calculate accuracy
+accuracy <- sum(diag(conf_matrix_st)) / sum(conf_matrix_st)
+print(paste("Stepwise Accuracy:", accuracy))
+
+```
+
+#### Random Forest Accuracy
+```{r}
+# Evaluate the model on the test data
+predictions_rf <- predict(rf_model, newdata = test_data, type = "response")
+
+# Convert predictions to binary classes
+predicted_classes_rf <- ifelse(predictions_rf > 0.5, 1, 0)
+
+# Confusion matrix
+conf_matrix_rf <- table(test_data$churned, predicted_classes_rf)
+
+# Calculate accuracy
+accuracy <- sum(diag(conf_matrix_rf)) / sum(conf_matrix_rf)
+print(paste("Random forest Accuracy:", accuracy))
+
+```
+
+Result
+* Stepwise logistic regression model achieves an accuracy of approximately 97.10%.
+* Random forest model achieves an accuracy of approximately 95.44%.
+
+
+From these results, it appears that the Stepwise Logistic Regression Model outperforms the Random Forest Model in terms of accuracy. 
+
+***Selected Variables: Intercept, Recency_bin, Frequency_bin, Monetary_bin***
+
+
+
+
+
+
+
+
+

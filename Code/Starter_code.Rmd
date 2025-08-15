@@ -1,0 +1,418 @@
+---
+title: "Team-40 Project"
+output: html_document
+date: "2024-03-01"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(dplyr)
+library(ggplot2)
+```
+
+## Starter code
+
+```{r}
+#Step-1: Loading the data
+ 
+#Step-2: Simple plotting of the data to understand get the data insights
+ 
+#Step-3: Arrive at a set of dependant variables by using p-Vale
+ 
+#Step-4: Run Models
+ 
+#Step-5: Compare the model
+ 
+#Step-6: Final conclusion
+
+campaign = read.csv("../data/campaign_desc.csv",header=TRUE)
+head(campaign,5)
+
+campaign_table = read.csv("../data/campaign_table.csv",header=TRUE)
+head(campaign_table,5)
+
+coupon = read.csv("../data/coupon.csv", header=T)
+head(coupon,5)
+
+coupon_redempt = read.csv("../data/coupon_redempt.csv", header=T)
+head(coupon_redempt,5)
+
+transaction = read.csv("../data/new_transaction.csv", header=T)
+head(transaction, 5)
+
+demographics = read.csv("../data/hh_demographic.csv", header=T)
+
+```
+
+
+## Calculate duration and sort the dataframe by duration
+```{r}
+campaign$DUR <- campaign$END_DAY - campaign$START_DAY
+campaign <- campaign[order(-campaign$DUR), ]
+
+
+# Set plot theme
+theme_set(theme_minimal())
+
+# Create bar plot
+ggplot(data = campaign, aes(x = factor(CAMPAIGN, levels = CAMPAIGN), y = DUR)) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  labs(x = "CAMPAIGN", y = "DUR") +
+  ggtitle("Duration by Campaign") +
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))  # Rotate x-axis labels
+
+# total household 
+
+# TODO: total rows are 7208, not 2500. how to calculate total household? 
+length(campaign_table$household_key)
+total_households = 2500
+unique_household_keys <- unique(campaign_table$household_key)
+total_unique_household_keys <- length(unique_household_keys)
+total_unique_household_keys
+
+
+# Calculate the number of received campaigns per household
+no_of_received_campaigns_per_house <- campaign_table %>%
+  count(household_key)
+
+# Calculate the number of households that received each number of campaigns
+no_of_received_campaigns <- no_of_received_campaigns_per_house %>%
+  count(n, name = "household_key")
+no_of_received_campaigns
+
+
+#  Calculate the number of households that didn't receive any campaign
+new_row <- data.frame(n = 0, household_key = total_households - nrow(no_of_received_campaigns_per_house))
+
+# Bind the new row to the existing dataframe
+no_of_received_campaigns <- rbind(no_of_received_campaigns, new_row)
+
+# Change the column name
+colnames(no_of_received_campaigns)[colnames(no_of_received_campaigns) == "n"] <- "Number of Campaigns Received"
+colnames(no_of_received_campaigns)[colnames(no_of_received_campaigns) == "household_key"] <- "Number of Households Reached To"
+
+# Sort the dataframe by "Number of Campaigns Received" in ascending order
+no_of_received_campaigns <- no_of_received_campaigns %>%
+  arrange(`Number of Campaigns Received`)
+
+
+# Create the bar plot with horizontal orientation
+ggplot(data = no_of_received_campaigns, aes(x = `Number of Campaigns Received`, y = `Number of Households Reached To`)) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  labs(x = "Number of Campaigns Received", y = "Number of Households Reached To") +
+  theme_minimal()+
+  coord_flip()  # Flip axes
+  
+
+```
+**Need to change the context:**
+Out of 2500 households, 1584 of them received a campaign once, the rest never received a campaign. 
+
+On the other side, a very small portion of the households received double-digit number of campaigns. We will investigate how this will effect churn rates in the following sections. The barchart below groups the households and shows counts of the group populations.
+
+
+### Most frequent campaigns.
+```{r}
+
+# Create dataframe for frequency of each campaign
+freq_campaigns <- campaign_table %>%
+  count(CAMPAIGN) %>%
+  rename(Campaign = CAMPAIGN, Frequency = n)
+
+
+# Create the bar plot
+ggplot(data = freq_campaigns, aes(x = Campaign, y = Frequency)) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  labs(title = "Frequency of Each Campaign", x = "Campaign No.", y = "Frequency") +
+  theme_minimal() +
+  coord_flip()  # Flip axes
+```
+
+
+**Need to change the context:**
+Graph above gives the most frequent campaigns. Campaign number 18, 13 and 8 being the most frequent ones reaching 1000 and more households each (no campaigns applied to same customer more than once therefore Frequency axis gives unique number of households).
+
+
+### Coupons
+**Need to change the context:**
+Coupons a lookup table which lists all the coupons sent to customers as part of a campaign, as well as the products for which each coupon is redeemable
+
+### Coupon Redemptions
+**Need to change the context:**
+Is a data table, ordered by household_key, gives which household redeemed what coupon number. Also the day of the redeem and the campaign number is given for each household.
+
+
+```{r}
+
+# Create dataframe for number of redeems for each campaign
+num_unique_households <- length(unique(coupon_redempt$household_key))
+num_unique_households
+```
+
+Out of 2500 households, only 434 of them (17%) redeemed coupons within this period.
+
+### Redeems count per each campaign
+```{r}
+
+redeem_frequency <- coupon_redempt %>%
+  count(CAMPAIGN) %>%
+  rename(Campaign = CAMPAIGN, `No of Redeems` = n)
+
+
+# Create the bar plot
+ggplot(data = redeem_frequency, aes(x = Campaign, y = `No of Redeems`)) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  labs(title = "Number of Redeems Each Campaign", x = "Campaign No.", y = "No of Redeems") +
+  theme_minimal() +
+  coord_flip()  # Flip axes
+
+```
+Most frequent campaigns (18, 13 and 8, all belongs to TypeA) attracts the most number of redeems as expected. The barchart below gives the number of redeems per campaign.
+
+
+### redeem rate per campaign
+```{r}
+# Calculate redeem rate per campaign
+# Calculate counts of redeemed coupons per campaign
+redeemed_counts <- coupon_redempt%>%
+  count(CAMPAIGN) %>%
+  rename(Redeemed = n)
+
+# Calculate counts of total coupons per campaign
+total_counts <- campaign_table %>%
+  count(CAMPAIGN) %>%
+  rename(Total = n)
+
+# Merge redeemed and total counts by campaign
+merged_counts <- merge(redeemed_counts, total_counts, by = "CAMPAIGN", all = TRUE)
+
+# Calculate redeem rate per campaign
+merged_counts$Redeem_Rate <- merged_counts$Redeemed / merged_counts$Total
+
+# Sort by Redeem_Rate in descending order
+sorted_redems_per_camp <- merged_counts[order(-merged_counts$Redeem_Rate), ]
+
+# View the result
+sorted_redems_per_camp
+
+
+# Plot the bar plot
+ggplot(data = sorted_redems_per_camp, aes(x = CAMPAIGN, y = Redeem_Rate )) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  labs(title = "Redeem Rate per Campaign", x = "Campaign No.", y = "Redeem Rate") +
+  theme_minimal() +
+  coord_flip()  # Flip axes
+
+
+```
+The barchart above gives the redeem rates of each campaign in a descending order. Campaign 13 and 18 are clearly have higher redeem rates (~60%) as compared to the rest of campaigns.
+
+Based on these results, campaign organisers did well by promoting the right campaigns (13 and 18) more frequently.
+
+
+### Sales per store
+```{r}
+# Group transaction data by household numbers:
+grouped_sum <- aggregate(. ~ household_key, data = transaction, FUN = sum)
+head(grouped_sum)
+
+# Top 20 stores based on total sales amount 
+
+sales_per_store <- transaction %>%
+  group_by(STORE_ID) %>%
+  summarise(total_sales = sum(SALES_VALUE)) %>%
+  arrange(desc(total_sales)) %>%
+  slice(1:20) %>%
+  mutate(STORE_ID = as.factor(STORE_ID))
+
+
+ggplot(data = sales_per_store, aes(x = total_sales, y = STORE_ID)) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  labs(x = "Total Sales (USD)", y = "Store ID") +
+  theme_minimal() +
+  theme(axis.text = element_text(size = 10)) +
+  coord_flip()
+
+
+```
+
+Store with IDs 367 and 406 made the most sales. 
+
+
+
+
+### Churn prediction model: Campaign Table & Transaction data' & 'Coupon Redempt' 
+```{r}
+
+household_per_campaign <- campaign_table %>%
+  group_by(CAMPAIGN) %>%
+  summarise(household_key = list(household_key))
+
+
+purc_per_cust <- transaction %>%
+  group_by(household_key) %>%
+  summarise(`Total Purchase (USD)` = sum(SALES_VALUE)) %>%
+  arrange(desc(`Total Purchase (USD)`)) %>%
+  rename(household_key = household_key)
+
+
+purc_per_cust$household_key <- as.integer(purc_per_cust$household_key)
+
+
+total_campaigns <- length(unique(campaign_table$CAMPAIGN))
+total_campaigns
+
+
+
+df_camp <- matrix(0, nrow = total_households, ncol = total_campaigns)
+colnames(df_camp) <- paste0("Camp_", 1:total_campaigns)
+rownames(df_camp) <- 1:total_households
+
+
+for (camp in household_per_campaign$CAMPAIGN) {
+  df_camp[household_per_campaign$household_key[[which(household_per_campaign$CAMPAIGN == camp)]], paste0("Camp_", camp)] <- 1
+}
+
+df_camp <- as.data.frame(df_camp)
+df_camp$household_key <- rownames(df_camp)
+
+
+# number of received campaigns per customer
+no_of_received_campaigns <- campaign_table %>%
+  count(household_key) %>%
+  arrange(household_key) %>%
+  rename(no_of_received_campaigns = n)
+
+
+no_of_received_campaigns$household_key <- as.integer(no_of_received_campaigns$household_key)
+
+# Merge the two data frames (campaigns & transaction)
+no_of_received_campaigns_vs_sumsales <- merge(no_of_received_campaigns, purc_per_cust, by = "household_key")
+
+# Create a scatter plot with a linear regression line
+ggplot(data = no_of_received_campaigns_vs_sumsales, aes(x = no_of_received_campaigns, y = `Total Purchase (USD)`)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = FALSE) +
+  labs(x = "Number of Received Campaigns", y = "Total Purchase (USD)") +
+  theme_minimal()
+```
+
+**Need to change the context:**
+Lets see if the "number" of campaigns being received affects a household's purchase behaviour.
+
+
+The correlation between the number of campaigns received by a household and their total purchase amount is visualised in a scatter plot below. Linear line in the graph shows the regression model fitted to the scattered data. One can say the aforementioned variables are linearly related.
+
+```{r}
+
+# Drop the "household_key" column from the dataframe
+no_of_received_campaigns_vs_sumsales <- no_of_received_campaigns_vs_sumsales[, -which(names(no_of_received_campaigns_vs_sumsales) == "household_key")]
+
+# Calculate the correlation matrix
+correlation_matrix <- cor(no_of_received_campaigns_vs_sumsales)
+correlation_matrix
+```
+
+
+The scatter plot and the correlation value above (58%) indicates that the total purchase amount of a household has weak positive correlation to the number of campaigns received by them.
+
+### List of campaigns resulted in coupon redemption
+```{r}
+rede_camp_history_per_household <- coupon_redempt %>%
+  group_by(household_key) %>%
+  summarise(redeemed_CAMPAIGN_list = list(CAMPAIGN))
+
+rede_camp_history_per_household
+
+```
+
+
+## Join number of campaign received per household & coupon redempt & transaction data
+```{r}
+# Join no_of_received_campaigns and transaction on household_key
+merged_data <- merge(no_of_received_campaigns, transaction, by = "household_key")
+
+# Print the first few rows of the merged dataframe
+head(merged_data)
+```
+
+
+```{r Creating Purc by Customer}
+#Feature 7: Amount of purchase of a household within 2 years
+purc_per_cust <- transaction %>%
+  group_by(household_key) %>%
+  summarise(Total_Purchase_USD = sum(SALES_VALUE)) %>%
+  arrange(desc(Total_Purchase_USD))
+
+purc_per_cust <- as.data.frame(purc_per_cust)
+colnames(purc_per_cust) <- c("household_key", "Total_Purchase_USD")
+```
+
+```{r Plotting Top 20 Households by Purchase Amount}
+top_20 = head(purc_per_cust, 20)
+ggplot(top_20, aes(x = Total_Purchase_USD, y = reorder(household_key, Total_Purchase_USD))) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  labs(y = "Household Key", x = "Total Purchase (USD)",
+       title = "Top 20 Households by Total Purchase") +
+  theme_minimal()
+```
+```{r Demographic Data}
+suppressWarnings(
+for (column in colnames(demographics)) {
+  if (class(demographics[[column]]) == 'character') {
+    chart_data <- as.data.frame(table(demographics[[column]]))
+    colnames(chart_data) <- c(column, 'Count')
+    
+    pie_chart <- ggplot(chart_data, aes(x = "", y = Count / sum(Count), fill = chart_data[[column]])) +
+      geom_bar(stat = 'identity', width = 1) +
+      coord_polar(theta = 'y') +
+      ggtitle(paste('Pie chart for', column)) +
+      scale_y_continuous(labels = scales::percent_format(scale = 100))
+    
+    print(pie_chart)
+  }
+}
+)
+
+```
+```{r purchase_status (Churned)}
+# Assuming 'dfs$transaction_data' has the transaction data
+# Assuming 'dfs$hh_demographic' has the household demographic data
+
+# Find the unique household keys
+all_households <- unique(demographics$household_key)
+
+# Weekly customer purchase amount
+weekly_purchase <- aggregate(SALES_VALUE ~ household_key + WEEK_NO, data = transaction, sum)
+weekly_purchase <- reshape::cast(weekly_purchase, household_key ~ WEEK_NO, value = "SALES_VALUE")
+
+# Identify households that haven't made a purchase in the last two weeks
+last_two_weeks <- tail(colnames(weekly_purchase), 2)
+no_purchase_last_two_weeks <- all_households[is.na(weekly_purchase[, last_two_weeks[1]]) & is.na(weekly_purchase[, last_two_weeks[2]])]
+
+# Create a dataframe with household key and purchase status flag
+purchase_status_df <- data.frame(
+  household_key = all_households,
+  purchase_last_two_weeks = ifelse(all_households %in% no_purchase_last_two_weeks, 0, 1)
+)
+
+# Display the resulting dataframe
+print(purchase_status_df)
+
+
+pie_chart <- ggplot(purchase_status_df, aes(x = "", fill = factor(purchase_last_two_weeks))) +
+  geom_bar(width = 1, stat = "count") +
+  coord_polar(theta = "y") +
+  scale_fill_manual(values = c("1" = "green", "0" = "red"), name = "Purchase Status") +
+  ggtitle("Purchase Status in Last Two Weeks") +
+  theme_minimal()
+
+# Display the pie chart
+print(pie_chart)
+```
+
+
+
+
+
+

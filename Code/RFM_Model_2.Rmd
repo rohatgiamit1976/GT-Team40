@@ -1,0 +1,144 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+This is an [R Markdown](http://rmarkdown.rstudio.com) Notebook. When you execute code within the notebook, the results appear beneath the code. 
+
+Try executing this chunk by clicking the *Run* button within the chunk or by placing your cursor inside it and pressing *Ctrl+Shift+Enter*. 
+
+```{r}
+# Install release version from CRAN
+library(lubridate)
+library(psych)
+library(dplyr)
+library(MMWRweek)
+library(stringr)
+
+# load the transaction data
+trans_data <- read.csv(file="new_transaction.csv")
+head(trans_data)
+nrow(trans_data)
+# There are ~500K records that the model is analyzing
+```
+
+
+```{r}
+#The trasaction data does not have date which is essential for RFM modeling
+#below code is for data generation for the year 2020
+
+library(date)
+max((trans_data[trans_data$WEEK_NO == 1,])$DAY)
+dates_seq <- seq(as.Date("2020/1/1"),as.Date("2020/12/31"), by="day")
+length(dates_seq)
+DAY <- seq(from=1, to=366)
+
+dates_df <- data.frame(DAY, dates_seq)
+nrow(dates_df)
+
+# new data frame with transaction data merged with dates
+new_df <- merge(x=trans_data, y=dates_df, by="DAY")
+head(new_df)
+nrow(new_df)
+# Post merge check, record count is maintained
+```
+```{r}
+# Calculate Recency, Frequency and Monteray values
+
+analysis_date <- lubridate::as_date("2020-08-12")
+rfm_df <- mutate(new_df[,c("household_key","SALES_VALUE","dates_seq")])
+
+rfm_df <- rfm_df %>%
+  group_by(household_key) %>%
+  summarise(lastInvoicedate = max(dates_seq, na.rm=TRUE),Totalsales=sum(SALES_VALUE), freq=n_distinct(dates_seq))
+
+
+head(rfm_df)
+
+rfm_df <- rfm_df %>%
+  mutate(rec=as.numeric(analysis_date-as.Date(lastInvoicedate)))
+
+#Label records as Churned who have not shopped in last 3 months / 90 days
+rfm_df <- rfm_df %>%
+  mutate(churned=ifelse(rec>90,1,0))
+
+```
+
+
+```{r}
+# Visulation of RFM
+
+library(ggplot2)
+
+# spread Of Recency
+min(rfm_df$rec)
+max(rfm_df$rec)
+# spread Of Frequency
+min(rfm_df$freq)
+max(rfm_df$freq)
+# Spead for Monetary
+min(rfm_df$Totalsales)
+max(rfm_df$Totalsales)
+
+
+head(rfm_df)
+
+#Histgrams
+hist(rfm_df$rec,
+main="Recency of purcase",
+xlab="Purchase recency in days",
+col="blue"
+)
+
+hist(rfm_df$freq,
+main="Frequency of purcase",
+xlab="Purchase Frequency",
+col="green"
+)
+
+hist(rfm_df$Totalsales,
+main="Total Spend by customers",
+xlab="Spend in dollars by each customer",
+col="yellow"
+)
+
+
+```
+
+
+```{r}
+mytable <- table(rfm_df$churned)
+mytable
+#Churn distribution within data
+churn <- paste(names(mytable), "\n", mytable, sep="")
+pie(mytable, labels=churn)
+
+```
+
+
+Add a new chunk by clicking the *Insert Chunk* button on the toolbar or by pressing *Ctrl+Alt+I*.
+```{r}
+#Creating Rcency, Frequency and Monetary bins
+rfm_df <- rfm_df %>% mutate(Recency_bin = ntile(rfm_df$rec, n=3)) %>%
+   mutate(Frequency_bin = ntile(rfm_df$freq, n=3)) %>%
+   mutate(Monetary_bin = ntile(rfm_df$Totalsales, n=3))
+
+
+
+ggplot(rfm_df, aes(x = Frequency_bin, y = Recency_bin, fill =Monetary_bin)) +
+  geom_tile() +
+  labs(title = "Correlation Heatmap",
+       x = "Purchase Freq",
+       y = "Recency of Purchase")
+
+head(rfm_df)
+
+# Pls merge rfm_df with demographic data of household merge by household key
+```
+
+
+```
+
+When you save the notebook, an HTML file containing the code and output will be saved alongside it (click the *Preview* button or press *Ctrl+Shift+K* to preview the HTML file).
+
+The preview shows you a rendered HTML copy of the contents of the editor. Consequently, unlike *Knit*, *Preview* does not run any R code chunks. Instead, the output of the chunk when it was last run in the editor is displayed.
